@@ -1,0 +1,304 @@
+openapi: 3.1.0
+info:
+  title: Arrowstack Notification & Job Processing Service
+  version: 1.0.0
+  description: >
+    Authenticated notification job API. Delivery is simulated; no email or SMS
+    is sent to an external provider.
+servers:
+  - url: http://localhost:5001
+paths:
+  /health:
+    get:
+      operationId: getHealth
+      summary: Check service health
+      security: []
+      responses:
+        "200":
+          description: Service is healthy.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    const: ok
+                required: [status]
+  /openapi.yaml:
+    get:
+      operationId: getOpenApiDocument
+      summary: Download this OpenAPI document
+      security: []
+      responses:
+        "200":
+          description: OpenAPI specification in YAML format.
+          content:
+            application/yaml:
+              schema:
+                type: string
+  /api/v1/jobs:
+    post:
+      operationId: submitJob
+      summary: Submit a notification job
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NotificationRequest"
+            examples:
+              email:
+                value:
+                  channel: email
+                  recipient: person@example.test
+                  subject: Order update
+                  message: Your order is ready.
+              sms:
+                value:
+                  channel: sms
+                  recipient: "+15551234567"
+                  message: Your order is ready.
+      responses:
+        "202":
+          description: Job persisted and accepted for asynchronous processing.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      id:
+                        type: string
+                        format: uuid
+                      status:
+                        type: string
+                        const: pending
+                      attempts:
+                        type: integer
+                        const: 0
+                      createdAt:
+                        type: string
+                        format: date-time
+                    required: [id, status, attempts, createdAt]
+                required: [data]
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "500":
+          $ref: "#/components/responses/ServerError"
+    get:
+      operationId: listJobs
+      summary: List jobs visible to the authenticated user
+      description: Customers see their own jobs; admins see all jobs.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            minimum: 0
+            maximum: 10000
+            default: 0
+      responses:
+        "200":
+          description: Paginated job records without notification contents.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/JobSummary"
+                  meta:
+                    type: object
+                    properties:
+                      limit:
+                        type: integer
+                      offset:
+                        type: integer
+                    required: [limit, offset]
+                required: [data, meta]
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /api/v1/jobs/{id}:
+    get:
+      operationId: getJob
+      summary: Get a job's status
+      description: Only the owner or an admin can read the job.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Job status without notification contents.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    allOf:
+                      - $ref: "#/components/schemas/JobSummary"
+                      - type: object
+                        properties:
+                          lastErrorCode:
+                            type: [string, "null"]
+                        required: [lastErrorCode]
+                required: [data]
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/metrics:
+    get:
+      operationId: getMetrics
+      summary: Get notification job metrics
+      description: Admin-only snapshot of current status counts and recent completions.
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Current job counts and completions in the last hour.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      counts:
+                        type: object
+                        additionalProperties:
+                          type: integer
+                      completedLastHour:
+                        type: integer
+                    required: [counts, completedLastHour]
+                required: [data]
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  schemas:
+    NotificationRequest:
+      type: object
+      additionalProperties: false
+      required: [channel, recipient, message]
+      properties:
+        channel:
+          type: string
+          enum: [email, sms]
+        recipient:
+          type: string
+          minLength: 3
+          maxLength: 254
+          description: Email address for email jobs; E.164 phone number for SMS jobs.
+        subject:
+          type: string
+          minLength: 1
+          maxLength: 200
+          description: Optional for email; not allowed for SMS.
+        message:
+          type: string
+          minLength: 1
+          maxLength: 2000
+    JobSummary:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum: [pending, processing, completed, failed]
+        channel:
+          type: string
+          enum: [email, sms]
+        attempts:
+          type: integer
+        maxAttempts:
+          type: integer
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+      required: [id, status, channel, attempts, maxAttempts, createdAt, updatedAt]
+    ErrorResponse:
+      type: object
+      properties:
+        error:
+          type: object
+          properties:
+            code:
+              type: string
+            message:
+              type: string
+            requestId:
+              type: string
+          required: [code, message, requestId]
+      required: [error]
+  responses:
+    BadRequest:
+      description: Request validation failed.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    Unauthorized:
+      description: Missing or invalid bearer token.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    Forbidden:
+      description: Admin role is required.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    NotFound:
+      description: Job was not found or is not visible to this user.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    ServerError:
+      description: Unexpected server or database error.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"

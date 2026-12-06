@@ -1,0 +1,101 @@
+openapi: 3.0.3
+info:
+  title: Arrowstack Partner Integration Gateway
+  version: 1.0.0
+  description: Normalizes responses from two local simulated partner APIs.
+servers:
+  - url: http://localhost:5002
+paths:
+  /health:
+    get:
+      summary: Gateway liveness
+      responses:
+        '200':
+          description: Gateway is running
+  /api/v1/partners/{partnerId}/items/{itemId}:
+    get:
+      summary: Fetch and normalize a partner item
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: partnerId
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: [alpha, beta]
+        - name: itemId
+          in: path
+          required: true
+          schema:
+            type: string
+          example: demo-1
+      responses:
+        '200':
+          description: Normalized partner item
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PartnerItemResponse'
+        '401':
+          description: Missing or invalid bearer token
+        '404':
+          description: Partner or item not found
+        '429':
+          description: Rate limit exceeded
+        '502':
+          description: Partner unavailable or returned invalid data
+        '504':
+          description: Partner timed out
+  /api/v1/admin/cache:
+    get:
+      summary: Read gateway cache size
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Number of active cache entries
+        '401':
+          description: Missing or invalid bearer token
+        '403':
+          description: Admin role required
+  /openapi.yaml:
+    get:
+      summary: Download this OpenAPI document
+      responses:
+        '200':
+          description: OpenAPI YAML
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  schemas:
+    PartnerItemResponse:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: object
+          required: [id, name, price, currency, source]
+          properties:
+            id:
+              type: string
+            name:
+              type: string
+            price:
+              type: number
+            currency:
+              type: string
+            source:
+              type: string
+              enum: [alpha, beta]
+        meta:
+          type: object
+          required: [cached, requestId]
+          properties:
+            cached:
+              type: boolean
+            requestId:
+              type: string
